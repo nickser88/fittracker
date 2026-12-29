@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="nl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FitTracker</title>
+<meta name="theme-color" content="#111418">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="claude:search" content="Een trainingslogboek voor krachttraining. Houd per oefening sets, gewicht en herhalingen bij, met rusttijd, historie en back-up. Ook wel fitness tracker of gym log.">
+<style>
+:root{--bg:#111418;--card:#1b2027;--tx:#eef1f4;--mut:#8b95a1;--acc:#4ade80;--red:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif;padding:0 12px 90px}
+header{position:sticky;top:0;background:var(--bg);display:flex;justify-content:space-between;align-items:center;padding:12px 0;z-index:2}
+#fb{white-space:pre-wrap}#msg{position:fixed;left:12px;right:12px;bottom:70px;background:#3b4451;border-radius:10px;padding:12px;z-index:3}#msg:empty{display:none}textarea{font:inherit;width:100%;height:100px;background:#262d36;color:var(--tx);border:0;border-radius:10px;padding:12px}
+button,input,select{font:inherit;color:var(--tx);background:#262d36;border:0;border-radius:10px;padding:12px;min-width:0}
+button.p{background:var(--acc);color:#0b1f12;font-weight:700}
+.w{width:100%;margin-top:8px}
+.card{background:var(--card);border-radius:14px;padding:12px;margin-bottom:10px}
+.card h3{margin:0 0 4px;font-size:17px}
+.mut{color:var(--mut);font-size:14px}
+.row{display:flex;gap:8px;margin-top:8px}.row input{flex:1;width:0}
+.set{display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid #2a313b}
+.x{padding:6px 10px;background:none;color:var(--mut)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card)}
+nav button{flex:1;background:none;border-radius:0;padding:18px}
+nav button.on{color:var(--acc);font-weight:700}
+</style></head><body>
+<header><b>FitTracker</b><div id="rest" class="mut"></div></header>
+<main id="main"></main>
+<nav><button data-t="train">Training</button><button data-t="hist">Historie</button><button data-t="coach">Coach</button><button data-t="data">Back-up</button></nav><div id="msg" role="status"></div>
+<script>
+const KEY='fittracker-v1';
+let db={workouts:[],current:null};
+try{db=JSON.parse(localStorage.getItem(KEY))||db}catch(e){}
+let tab='train',lastSet=0,armed='';
+let busy=false;
+const sampleP=window.claude?.use?window.claude.use('sample'):Promise.resolve(null);
+async function ask(){
+  if(busy)return;
+  const w=db.workouts.concat(db.current?.exercises.some(e=>e.sets.length)?[db.current]:[]).slice(-12);
+  if(!w.length)return say('Log eerst een training');
+  busy=true;render();
+  try{
+    const sample=await sampleP;
+    const data=w.map(x=>({datum:new Date(x.start).toISOString().slice(0,10),oefeningen:x.exercises.map(e=>({naam:e.name,sets:e.sets.map(s=>({kg:s.kg,reps:s.reps,repsOver:s.rir,notitie:s.note||undefined}))}))}));
+    const prompt='Je bent een nuchtere krachttrainingscoach. Antwoord in het Nederlands, zonder markdown, maximaal 200 woorden: wat gaat goed, wat kan beter, en concrete gewichten en reps voor de volgende keer. Zeg het als er te weinig data is. Bij pijn of klachten in notities: verwijs naar een fysio of arts. repsOver 3 betekent 3 of meer.\nDoel: '+(db.goal||'niet opgegeven')+'\nTrainingen: '+JSON.stringify(data);
+    if(!sample){
+      try{await navigator.clipboard.writeText(prompt);say('Gekopieerd. Plak dit in de Claude-app.')}
+      catch(e){db.feedback=prompt;save();say('Kopieer de tekst hieronder zelf')}
+      return}
+    const r=await sample(prompt,{cache:false});
+    db.feedback=r.text;save();
+  }catch(e){say(e.code==='rate_limited'?'Gebruikslimiet bereikt, probeer later opnieuw':'Feedback ophalen mislukt')}
+  finally{busy=false;render()}
+}
+let tm;const say=t=>{$('#msg').textContent=t;clearTimeout(tm);tm=setTimeout(()=>$('#msg').textContent='',4000)};
+const sure=k=>{if(armed===k){armed='';return true}armed=k;say('Tik nog een keer om te bevestigen');setTimeout(()=>armed='',4000);return false};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){say('Opslaan mislukt: maak nu een back-up')}};
+const date=t=>new Date(t).toLocaleDateString('nl-NL',{weekday:'short',day:'numeric',month:'short'});
+const setTxt=s=>`${s.kg} kg × ${s.reps}${s.rir>=0?` · ${s.rir} over`:''}${s.note?` · ${esc(s.note)}`:''}`;
+const names=()=>[...new Set(db.workouts.concat(db.current||[]).flatMap(w=>w.exercises.map(e=>e.name)))].sort();
+const previous=n=>{for(let i=db.workouts.length-1;i>=0;i--){const e=db.workouts[i].exercises.find(e=>e.name===n&&e.sets.length);if(e)return e}};
+const SEED='push-2026-12-29',FIX='push-2026-12-29-fix1';
+// Startdata staat niet in de online versie; die komt mee via de back-up. ID's blijven behouden.
+db.seeded=[...new Set([...(db.seeded||[]),SEED,FIX])];save();
+function render(){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
+  const m=$('#main');
+  if(tab==='train'){
+    const c=db.current;
+    if(!c){m.innerHTML='<button class="p w" data-a="start">Start training</button>';return}
+    m.innerHTML=c.exercises.map((e,i)=>{
+      const p=previous(e.name),l=e.sets.at(-1)||(p&&p.sets[0])||{};
+      return `<div class="card"><h3>${esc(e.name)}</h3>
+      ${p?`<div class="mut">Vorige keer: ${p.sets.map(s=>`${s.kg}×${s.reps}`).join(', ')}</div>`:''}
+      ${e.sets.map((s,j)=>`<div class="set"><span>${j+1}. ${setTxt(s)}</span><button class="x" data-a="del" data-i="${i}" data-j="${j}">✕</button></div>`).join('')}
+      <div class="row"><input id="kg${i}" inputmode="decimal" placeholder="kg" value="${l.kg??''}"><input id="r${i}" inputmode="numeric" placeholder="reps" value="${l.reps??''}"><button class="p" data-a="set" data-i="${i}">+ Set</button></div><div class="row"><select id="o${i}" aria-label="Reps over"><option value="">Reps over?</option><option value="0">0 over</option><option value="1">1 over</option><option value="2">2 over</option><option value="3">3+ over</option></select><input id="n${i}" placeholder="Notitie"></div></div>`}).join('')
+    +`<div class="card"><div class="row"><input id="ex" list="exl" placeholder="Oefening, bv. Bankdrukken"><button data-a="ex">Voeg toe</button></div><datalist id="exl">${names().map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
+    <button class="p w" data-a="stop">Training afronden</button>`;
+  }else if(tab==='hist'){
+    m.innerHTML=db.workouts.map((w,i)=>`<div class="card"><h3>${date(w.start)} ${w.end>w.start?`· ${Math.round((w.end-w.start)/60000)} min`:''}</h3>
+    ${w.exercises.map(e=>`<p><b>${esc(e.name)}</b><br>${e.sets.map(setTxt).join('<br>')}</p>`).join('')}<button class="x" data-a="delw" data-i="${i}">Verwijder</button></div>`).reverse().join('')||'<p class="mut">Nog geen trainingen.</p>';
+  }else if(tab==='coach'){
+    m.innerHTML=`<p>Mijn doel en trainingsritme:</p><textarea id="goal" placeholder="Bv. spiermassa, 3x per week">${esc(db.goal||'')}</textarea><button class="p w" data-a="ask" ${busy?'disabled':''}>${busy?'Bezig…':window.claude?.use?'Vraag feedback':'Kopieer coachvraag'}</button><p class="mut">${window.claude?.use?'Je doel en laatste 12 trainingen gaan naar Claude. Telt mee voor je gebruikslimiet.':'Kopieert je doel en laatste 12 trainingen. Plak dit in de Claude-app voor feedback.'}</p><div class="card" id="fb">${esc(db.feedback||'Nog geen feedback.')}</div>`;
+  }else{
+    m.innerHTML='<p class="mut">Je trainingen staan alleen in de browser van deze telefoon. Kopieer af en toe een back-up en bewaar die, bijvoorbeeld in een notitie.</p><button class="p w" data-a="exp">Kopieer back-up</button><p>Back-up terugzetten:</p><textarea id="imp" placeholder="Plak hier je back-up"></textarea><button class="w" data-a="imp">Zet terug</button>';
+  }
+}
+document.addEventListener('input',e=>{if(e.target.id==='goal'){db.goal=e.target.value;save()}});
+const acts={
+  start(){db.current={start:Date.now(),exercises:[],};},
+  ex(){const n=$('#ex').value.trim();if(n)db.current.exercises.push({name:n,sets:[]})},
+  set(i){const kg=parseFloat($('#kg'+i).value.replace(',','.')),reps=parseInt($('#r'+i).value);
+    if(!(kg>=0&&reps>0))return say('Vul gewicht en reps in');
+    const o=$('#o'+i).value,note=$('#n'+i).value.trim();
+    db.current.exercises[i].sets.push({kg,reps,rir:o===''?undefined:+o,note,t:Date.now()});lastSet=Date.now()},
+  del(i,j){db.current.exercises[i].sets.splice(j,1)},
+  stop(){const c=db.current;c.exercises=c.exercises.filter(e=>e.sets.length);
+    if(c.exercises.length){c.end=Date.now();db.workouts.push(c)}db.current=null;lastSet=0},
+  delw(i){if(sure('w'+i))db.workouts.splice(i,1)},
+  exp(){const t=JSON.stringify(db),fail=()=>{const a=$('#imp');a.value=t;a.select();say('Kopieer de geselecteerde tekst zelf')};
+    navigator.clipboard?navigator.clipboard.writeText(t).then(()=>say('Back-up gekopieerd'),fail):fail()},
+  imp(){try{const d=JSON.parse($('#imp').value);if(!Array.isArray(d.workouts))throw 0;if(sure('imp')){db=d;tab='hist';say('Back-up teruggezet')}}catch(x){say('Geen geldige back-up')}}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.t){tab=b.dataset.t;render()}
+  else if(b.dataset.a==='ask')ask();
+  else if(b.dataset.a){acts[b.dataset.a](+b.dataset.i,+b.dataset.j);const keep=b.dataset.a==='exp'||(b.dataset.a==='imp'&&tab==='data');if(!keep){save();render()}}});
+setInterval(()=>{const s=Math.floor((Date.now()-lastSet)/1000);$('#rest').textContent=lastSet?`Rust ${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`:''},500);
+render();
+navigator.storage?.persist?.().catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('service-worker.js').catch(()=>{});
+</script></body></html>
